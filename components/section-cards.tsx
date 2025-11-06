@@ -1,4 +1,5 @@
-import { IconTrendingDown, IconTrendingUp } from "@tabler/icons-react"
+import { IconTrendingDown, IconTrendingUp, IconUsers } from "@tabler/icons-react"
+import Link from "next/link"
 
 import { Badge } from "@/components/ui/badge"
 import {
@@ -35,28 +36,31 @@ export function SectionCards() {
           </div>
         </CardFooter>
       </Card>
-      <Card className="@container/card">
-        <CardHeader>
-          <CardDescription>New Customers</CardDescription>
-          <CardTitle className="text-2xl font-semibold tabular-nums @[250px]/card:text-3xl">
-            1,234
-          </CardTitle>
-          <CardAction>
-            <Badge variant="outline">
-              <IconTrendingDown />
-              -20%
-            </Badge>
-          </CardAction>
-        </CardHeader>
-        <CardFooter className="flex-col items-start gap-1.5 text-sm">
-          <div className="line-clamp-1 flex gap-2 font-medium">
-            Down 20% this period <IconTrendingDown className="size-4" />
-          </div>
-          <div className="text-muted-foreground">
-            Acquisition needs attention
-          </div>
-        </CardFooter>
-      </Card>
+      <Link href="/dashboard/customers">
+        <Card className="@container/card cursor-pointer hover:shadow-md transition-shadow">
+          <CardHeader>
+            <CardDescription>SMS Customers</CardDescription>
+            <CardTitle className="text-2xl font-semibold tabular-nums @[250px]/card:text-3xl flex items-center gap-2">
+              <IconUsers className="size-5" />
+              Manage
+            </CardTitle>
+            <CardAction>
+              <Badge variant="outline">
+                <IconUsers />
+                Customer Hub
+              </Badge>
+            </CardAction>
+          </CardHeader>
+          <CardFooter className="flex-col items-start gap-1.5 text-sm">
+            <div className="line-clamp-1 flex gap-2 font-medium">
+              Upload & manage customers <IconUsers className="size-4" />
+            </div>
+            <div className="text-muted-foreground">
+              CSV upload and phone number management
+            </div>
+          </CardFooter>
+        </Card>
+      </Link>
       <Card className="@container/card">
         <CardHeader>
           <CardDescription>Active Accounts</CardDescription>

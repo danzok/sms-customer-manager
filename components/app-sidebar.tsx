@@ -43,6 +43,11 @@ const staticData = {
       icon: IconDashboard,
     },
     {
+      title: "Customers",
+      url: "/dashboard/customers",
+      icon: IconUsers,
+    },
+    {
       title: "Lifecycle",
       url: "#",
       icon: IconListDetails,
