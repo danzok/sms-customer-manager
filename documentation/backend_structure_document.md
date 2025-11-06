@@ -1,179 +1,157 @@
 # Backend Structure Document
 
-This document outlines the backend architecture, hosting, and infrastructure for the **codeguide-starter** project. It uses plain language so anyone can understand how the backend is set up and how it supports the application.
-
 ## 1. Backend Architecture
 
-- **Framework and Design Pattern**
-  - We use **Next.js API Routes** to handle all server-side logic. These routes live alongside the frontend code in the same repository, making development and deployment simpler.
-  - The backend follows a **layered pattern**:
-    1. **API Layer**: Receives requests (login, registration, data fetch).  
-    2. **Service Layer**: Contains the core business logic (user validation, password hashing).  
-    3. **Data Access Layer**: Talks to the database via a simple ORM (e.g., Prisma or TypeORM).
+Our backend is built on the Next.js App Router running on Node.js. It follows a clear separation of concerns:
 
-- **Scalability**
-  - Stateless API routes can scale horizontally—new instances can spin up on demand.  
-  - We can add caching or a message queue (e.g., Redis or RabbitMQ) without changing the core code.
+- **API Route Handlers (Controllers):** Each endpoint lives in the `app/api/` directory as a server-side function. These handlers receive requests, orchestrate business logic, and return responses.
+- **Service Layer (Business Logic):** Inside a `lib/` folder, we keep reusable utilities—like phone number validation and Twilio client initialization—separate from route code. This makes testing and maintenance easier.
+- **ORM Layer:** We use Drizzle ORM to translate JavaScript/TypeScript calls into safe SQL queries. That keeps our code type-safe and helps us catch mistakes at compile time.
 
-- **Maintainability**
-  - Code for each feature is grouped by route (authentication, dashboard).  
-  - A service layer separates complex logic from request handling.
+Scalability & Performance
 
-- **Performance**
-  - Lightweight Node.js handlers keep response times low.  
-  - Future use of database connection pooling and Redis for caching repeated queries.
+- **Containerization:** The entire app runs in Docker, so we can spin up new instances quickly, whether on a serverless platform or a container cluster.
+- **Serverless Friendly:** Since Next.js API routes can run as serverless functions, our backend can auto-scale to handle sudden traffic spikes without manual intervention.
+- **Caching & Queues (optional):** We can introduce Redis for caching repeated queries or BullMQ for offloading long-running tasks, ensuring our API stays responsive.
+
+Maintainability
+
+- **TypeScript Everywhere:** Types flow from the database schema (via Drizzle) to our API and UI layers.
+- **Modular Folder Structure:** API routes, shared utilities, database code, and frontend pages each have their own clear home.
+
+---
 
 ## 2. Database Management
 
-- **Database Choice**
-  - We recommend **PostgreSQL** for structured data and reliable transactions.  
-  - In-memory caching can be added later with **Redis** for session tokens or frequently read data.
+We chose PostgreSQL for its reliability and rich feature set. Drizzle ORM sits on top to provide:
 
-- **Data Storage and Access**
-  - Use an ORM like **Prisma** or **TypeORM** to map JavaScript/TypeScript objects to database tables.
-  - Connection pooling ensures efficient use of database connections under load.
-  - Migrations track schema changes over time, keeping development, staging, and production in sync.
+- **Type-Safe Queries:** Every table and column is defined in TypeScript, so you get editor hints and compilation checks.
+- **Migrations:** We use Drizzle Kit to generate and run migrations, ensuring every environment (local, staging, production) has the same schema.
+- **Connection Pooling:** In production, we set up a connection pool (via the Node.js Postgres driver) to reuse database connections and reduce latency.
 
-- **Data Practices**
-  - Passwords are never stored in plain text—they are salted and hashed with **bcrypt** before saving.
-  - All outgoing data is typed and validated to prevent malformed records.
+Data Handling Practices
+
+- **Row-by-Row Inserts with Error Accumulation:** For CSV uploads, we parse and validate each row independently, log any errors, and continue processing. The final response tells the frontend how many rows succeeded and where errors occurred.
+- **Indexes:** We index the `phone` and `state` columns for fast lookups and grouping.
+- **Backups & Snapshots:** We schedule regular database backups and keep point-in-time recovery enabled on our managed Postgres service.
+
+---
 
 ## 3. Database Schema
 
-### Human-Readable Format
+**Human-Readable Description:**
 
-- **Users**
-  - **id**: Unique identifier  
-  - **email**: User’s email address (unique)  
-  - **password_hash**: Securely hashed password  
-  - **created_at**: Account creation timestamp
+- **Table: customers**  
+  - **id:** Unique identifier (UUID)  
+  - **phone:** Customer phone number as text  
+  - **state:** Two-letter U.S. state code (e.g., "CA", "NY")  
+  - **valid:** Boolean flag for Twilio validation status  
+  - **created_at:** Timestamp when the record was inserted  
 
-- **Sessions**
-  - **id**: Unique session record  
-  - **user_id**: Links to a user  
-  - **token**: Random string for authentication  
-  - **expires_at**: When the token stops working  
-  - **created_at**: When the session was created
-
-- **DashboardItems** *(optional for dynamic data)*
-  - **id**: Unique record  
-  - **title**: Item title  
-  - **content**: Item details  
-  - **created_at**: When the item was added
-
-### SQL Schema (PostgreSQL)
+**PostgreSQL Schema Definition:**
 ```sql
--- Users table
-CREATE TABLE users (
-  id SERIAL PRIMARY KEY,
-  email VARCHAR(255) UNIQUE NOT NULL,
-  password_hash VARCHAR(255) NOT NULL,
-  created_at TIMESTAMPTZ DEFAULT now()
+CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
+
+CREATE TABLE customers (
+  id          UUID      PRIMARY KEY DEFAULT uuid_generate_v4(),
+  phone       TEXT      NOT NULL,
+  state       CHAR(2)   NOT NULL,
+  valid       BOOLEAN   NOT NULL DEFAULT FALSE,
+  created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
--- Sessions table
-CREATE TABLE sessions (
-  id SERIAL PRIMARY KEY,
-  user_id INT REFERENCES users(id) ON DELETE CASCADE,
-  token VARCHAR(255) UNIQUE NOT NULL,
-  expires_at TIMESTAMPTZ NOT NULL,
-  created_at TIMESTAMPTZ DEFAULT now()
-);
-
--- Dashboard items table
-CREATE TABLE dashboard_items (
-  id SERIAL PRIMARY KEY,
-  title TEXT NOT NULL,
-  content TEXT,
-  created_at TIMESTAMPTZ DEFAULT now()
-);
+-- Indexes for faster queries
+CREATE INDEX idx_customers_phone ON customers(phone);
+CREATE INDEX idx_customers_state ON customers(state);
 ```  
+
+---
 
 ## 4. API Design and Endpoints
 
-- **Approach**: We follow a **RESTful** style, grouping related endpoints under `/api` directories.
+We follow a RESTful style using Next.js route handlers under `app/api/customers`. Key endpoints:
 
-- **Key Endpoints**
-  - `POST /api/auth/register`  
-    • Accepts `{ email, password }`  
-    • Creates a new user and issues a session token  
-  - `POST /api/auth/login`  
-    • Accepts `{ email, password }`  
-    • Verifies credentials and returns a session token  
-  - `POST /api/auth/logout`  
-    • Invalidates the session token on the server  
-  - `GET /api/dashboard/data`  
-    • Requires a valid session  
-    • Returns user-specific data or dashboard items  
+- **POST /api/customers/upload**  
+  Purpose: Handle CSV file uploads or manual entry.  
+  Flow:  
+  • Parse the file with `papaparse`  
+  • Validate each number (`libphonenumber-js` + Twilio Lookup via our `lib/phone-validator.ts`)  
+  • Insert rows into PostgreSQL via Drizzle ORM  
+  • Return `{ savedCount, errors: [ { row, message } ] }`
 
-- **Communication**
-  - Frontend sends JSON requests; backend replies with JSON and appropriate HTTP status codes.  
-  - Protected routes check for a valid session token (in cookies or Authorization header).
+- **GET /api/customers**  
+  Purpose: Fetch all saved customers.  
+  Query Params: `?groupBy=state` (optional)  
+  Response: A list of customers, optionally grouped by state.
+
+- **GET /api/customers/export**  
+  Purpose: Generate a CSV download of customers, optionally filtered by state.  
+  Response: `text/csv` attachment stream.
+
+- **POST /api/customers/manual**  
+  Purpose: Add a single phone number (falls back to upload logic).  
+  Payload: `{ phone: string }`  
+  Response: `{ id, phone, state, valid }`
+
+Authentication & Authorization
+
+- All endpoints live behind our authentication middleware. In the future, we’ll plug in Better Auth or another JWT solution to protect routes.
+
+---
 
 ## 5. Hosting Solutions
 
-- **Cloud Provider**:  
-  - **Vercel** (recommended) offers seamless Next.js deployments, auto-scaling, and built-in CDN.  
-  - Alternatively, **Netlify** or any Node.js-capable host will work.
+We support two main hosting patterns:
 
-- **Benefits**
-  - **Reliability**: Global servers and failover across regions.  
-  - **Scalability**: Auto-scale serverless functions based on traffic.  
-  - **Cost-Effectiveness**: Pay-per-use model means low cost for small projects.
+1. **Serverless (Vercel / Netlify):**  
+   - Pros: Automatic scaling, built-in CDN, zero-config SSL, no server maintenance  
+   - Cons: Cold starts on low-traffic functions, limited long-running tasks
+
+2. **Containerized (Docker on AWS ECS / GCP Cloud Run):**  
+   - Pros: Full control over environment, easy integration with Redis/queue services, stable warm instances  
+   - Cons: Slightly more setup and ongoing infrastructure maintenance
+
+**Database Hosting:**  
+- Use a managed PostgreSQL service (AWS RDS, Google Cloud SQL, or Heroku Postgres) for automated backups, high availability, and easy scaling.
+
+---
 
 ## 6. Infrastructure Components
 
-- **Load Balancer**
-  - Provided by the hosting platform—distributes API requests across function instances.
+- **Load Balancer / API Gateway:** Routes incoming traffic to healthy container instances or serverless function endpoints.
+- **CDN:** (Vercel’s built-in or Cloudflare) caches static assets and API responses where appropriate to reduce latency.
+- **Caching Layer (Optional):** Redis, to store recent query results or Twilio validation lookups and reduce external API calls.
+- **Job Queue (Optional):** BullMQ on top of Redis for offloading large CSV processing or scheduled SMS campaigns.
+- **Monitoring & Logging Pipeline:** Centralized logs go to a service like Datadog, Logflare, or AWS CloudWatch. Errors and exceptions can be captured by Sentry.
 
-- **CDN (Content Delivery Network)**
-  - Vercel’s global edge network caches static assets (CSS, JS, images) for faster page loads.
-
-- **Caching**
-  - **Redis** (optional) for session storage or caching dashboard queries to reduce database load.
-
-- **Object Storage**
-  - For file uploads or backups, integrate with AWS S3 or similar services.
-
-- **Message Queue**
-  - In future, use **RabbitMQ** or **Kafka** for background tasks (e.g., email notifications).
+---
 
 ## 7. Security Measures
 
-- **Authentication & Authorization**
-  - Passwords hashed with **bcrypt** and salted.  
-  - Session tokens stored in secure, HttpOnly cookies or Authorization headers.  
-  - Protected endpoints verify tokens before proceeding.
+- **HTTPS Everywhere:** TLS is enforced for all inbound traffic—automatic on Vercel, managed via load balancers on container setups.
+- **Environment Variables:** Sensitive credentials (database URL, Twilio SID/token, API keys) are stored in environment variables, never checked into source control.
+- **Authentication & Authorization:** Currently planned via Better Auth with JWT/session cookies—protects all `/api` routes.
+- **Input Validation & Sanitization:** We validate phone numbers strictly, sanitize CSV input, and rely on Drizzle ORM to guard against SQL injection.
+- **Data Encryption at Rest:** Managed by the cloud provider for PostgreSQL. We can optionally enable application-level encryption for extra compliance.
+- **Rate Limiting & Throttling:** Future enhancement—protect our Twilio Lookup calls and prevent abuse by limiting request rates per user or IP.
 
-- **Data Encryption**
-  - **HTTPS/TLS** encrypts data in transit.  
-  - Database connections use SSL to encrypt data between the app and the database.
-
-- **Input Validation**
-  - Every incoming request is validated (e.g., valid email format, password length) to prevent SQL injection or other attacks.
-
-- **Web Security Best Practices**
-  - Enable **CORS** policies to limit allowed origins.  
-  - Use **CSRF tokens** or same-site cookies to prevent cross-site requests.  
-  - Set secure headers with **Helmet** or a similar middleware.
+---
 
 ## 8. Monitoring and Maintenance
 
-- **Performance Monitoring**
-  - Integrate **Sentry** or **LogRocket** for real-time crash reporting and performance tracing.  
-  - Use Vercel’s built-in analytics to track request latencies and error rates.
+**Monitoring Tools & Practices:**
+- **Uptime / Health Checks:** Automated pings to API endpoints, alerting on any downtime.
+- **Error Tracking:** Sentry captures exceptions in both serverless functions and container logs.
+- **Performance Metrics:** Use Datadog or AWS CloudWatch to track latency, CPU/memory usage, and database performance.
 
-- **Logging**
-  - Structured logs (JSON) for all API requests and errors, shipped to a log management service like **Datadog** or **Logflare**.
+**Maintenance Strategies:**
+- **Automated Database Backups:** Daily snapshots and point-in-time recovery.
+- **Drizzle Kit Migrations:** Enforced as part of our CI/CD pipeline so schema changes are versioned and applied automatically.
+- **Dependency Updates:** Dependabot or a similar tool to keep npm packages up to date, especially for security patches.
+- **Regular Load Testing:** To identify performance bottlenecks before traffic spikes.
 
-- **Health Checks**
-  - Define a `/health` endpoint that returns a 200 status if the service is up and the database is reachable.
-
-- **Maintenance Strategies**
-  - Automated migrations run on deploy to keep the database schema up to date.  
-  - Scheduled dependency audits and security scans (e.g., `npm audit`).
-  - Regular backups of the database (daily or weekly depending on usage).
+---
 
 ## 9. Conclusion and Overall Backend Summary
 
-The backend for **codeguide-starter** is built on Next.js API Routes and Node.js, paired with PostgreSQL for data and optional Redis for caching. It follows a clear layered architecture that keeps code easy to maintain and extend. With RESTful endpoints for authentication and data, secure practices like password hashing and HTTPS, and hosting on Vercel for scalability and global performance, this setup meets the project’s goals for a fast, secure, and developer-friendly foundation. Future enhancements—such as background job queues, advanced monitoring, or richer data models—can be added without disrupting the core structure.
+This backend structure supports your SMS Marketing Mini-SaaS with a modern Node.js/Next.js stack, a reliable PostgreSQL store via Drizzle ORM, and clear separation between routing, business logic, and data access. By containerizing the app or leveraging serverless deployments, we ensure it can grow with your customer base. Security, monitoring, and automated maintenance practices are built in from day one—so you can focus on building features like CSV uploads, state-grouped displays, and Twilio-powered SMS campaigns rather than worrying about infrastructure.
